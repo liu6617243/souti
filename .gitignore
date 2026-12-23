@@ -4,3 +4,4 @@ gnoix/
 *.ipa
 *.zip
 *.png
+!souti/SouTi/Assets.xcassets/**/*.png
