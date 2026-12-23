@@ -1,0 +1,36 @@
+name: build-souti-ipa
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "souti/**"
+      - ".github/workflows/ios-build.yml"
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: souti
+        run: xcodegen generate
+      - name: Build unsigned app
+        working-directory: souti
+        run: |
+          xcodebuild -project SouTi.xcodeproj -scheme SouTi -configuration Release \
+            -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+      - name: Package unsigned IPA
+        working-directory: souti
+        run: |
+          rm -rf out && mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/SouTi.app out/Payload/
+          cd out && zip -r ../SouTi-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SouTi-unsigned-ipa
+          path: souti/SouTi-unsigned.ipa
