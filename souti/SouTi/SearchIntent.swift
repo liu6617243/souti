@@ -1,0 +1,64 @@
+import AppIntents
+import UserNotifications
+import UIKit
+
+enum Notifier {
+    static func requestAuth() async -> Bool {
+        let center = UNUserNotificationCenter.current()
+        do {
+            return try await center.requestAuthorization(options: [.alert, .sound])
+        } catch {
+            return false
+        }
+    }
+
+    static func post(title: String, body: String) async {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        if settings.authorizationStatus == .notDetermined {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+        }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.interruptionLevel = .timeSensitive
+        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        do { try await center.add(req) } catch { }
+    }
+}
+
+struct SearchIntent: AppIntent {
+    static var title: LocalizedStringResource = "OCR 搜题"
+    static var description = IntentDescription("对截图做 OCR 并在本地题库中匹配，用通知横幅显示答案")
+    static var openAppWhenRun: Bool = false
+
+    @Parameter(title: "截图")
+    var image: IntentFile
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let ui = UIImage(data: image.data) else {
+            await Notifier.post(title: "截图无法解析", body: "请在快捷指令里把「截屏」的输出传给本动作的「截图」参数")
+            return .result(dialog: "截图无法解析")
+        }
+        let lines = (try? await OCRService.recognize(image: ui)) ?? []
+        let query = Matcher.parse(lines: lines)
+        if query.stemNorm.isEmpty && query.optionNorms.isEmpty {
+            await Notifier.post(title: "未识别到题目", body: "截图里没有可用文字")
+            return .result(dialog: "未识别到题目")
+        }
+        guard let index = BankStore.shared.index, !index.questions.isEmpty else {
+            await Notifier.post(title: "题库为空", body: "请先打开「搜题」导入题库")
+            return .result(dialog: "题库为空")
+        }
+        let threshold = AppSettings.threshold
+        let outcome = index.search(query, threshold: threshold)
+        if let top = outcome.results.first {
+            let text = Matcher.format(top)
+            await Notifier.post(title: Matcher.notificationTitle(top), body: Matcher.notificationBody(top))
+            return .result(dialog: "\(text)")
+        }
+        let msg = "未匹配到题目（最高分 \(String(format: "%.2f", outcome.bestScore))，阈值 \(String(format: "%.2f", threshold))）"
+        await Notifier.post(title: "未匹配到题目", body: "最高分 \(String(format: "%.2f", outcome.bestScore))")
+        return .result(dialog: "\(msg)")
+    }
+}

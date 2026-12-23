@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>搜题 · 配置界面预览</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#E7E8ED;font-family:-apple-system,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;padding:32px}
+.phone{width:390px;height:844px;border-radius:46px;background:#F2F2F7;position:relative;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.28),0 0 0 10px #1C1C1E,0 0 0 12px #3A3A3C}
+.statusbar{height:54px;display:flex;align-items:flex-end;justify-content:space-between;padding:0 30px 8px;font-size:15px;font-weight:600;color:#000}
+.statusbar .icons{display:flex;gap:6px;align-items:center}
+.navbar{padding:2px 20px 12px}
+.navbar .title{font-size:34px;font-weight:700;letter-spacing:.2px;color:#000}
+.scroll{height:calc(844px - 54px - 62px);overflow-y:auto;padding:0 16px 40px;scrollbar-width:none}
+.scroll::-webkit-scrollbar{display:none}
+.section-title{font-size:13px;color:#6D6D72;padding:18px 0 7px 4px;font-weight:400}
+.card{background:#fff;border-radius:12px;overflow:hidden}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;padding:11px 16px;border-bottom:1px solid #E5E5EA;font-size:16px;color:#000}
+.row:last-child{border-bottom:none}
+.row .label{color:#000;flex-shrink:0}
+.row .value{color:#8E8E93;font-size:15px;text-align:right;line-height:1.35}
+.row .action{color:#0A84FF;cursor:pointer;flex-shrink:0;font-size:16px;background:none;border:0;padding:0;font-family:inherit}
+.row .action:active{opacity:.5}
+.row.col{flex-direction:column;align-items:stretch;gap:8px}
+.row.col .label{font-size:16px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;color:#1C1C1E}
+.hint{font-size:13px;color:#8E8E93;line-height:1.55;padding:11px 16px;border-top:1px solid #E5E5EA}
+.field{width:100%;border:0;background:#F2F2F7;border-radius:9px;padding:10px 12px;font-size:15px;color:#1C1C1E;outline:none;font-family:inherit}
+.field::placeholder{color:#AEAEB2}
+.toggle{width:51px;height:31px;border-radius:16px;background:#E9E9EA;position:relative;cursor:pointer;transition:background .2s;flex-shrink:0}
+.toggle .knob{position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 5px rgba(0,0,0,.28);transition:transform .2s}
+.toggle.on{background:#34C759}
+.toggle.on .knob{transform:translateX(20px)}
+.slider-wrap{padding:6px 16px 14px;display:flex;flex-direction:column;gap:8px;border-top:1px solid #E5E5EA}
+.slider-wrap .top{display:flex;justify-content:space-between;align-items:center;font-size:16px}
+.slider-wrap .num{color:#8E8E93;font-size:15px;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;-webkit-appearance:none;appearance:none;height:4px;border-radius:2px;background:#D1D1D6;outline:none}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.3);cursor:pointer}
+.pick{display:flex;align-items:center;gap:10px;color:#0A84FF;font-size:16px;cursor:pointer}
+.pick svg{flex-shrink:0}
+.pill{display:inline-block;background:#EAF3FF;color:#0A84FF;border-radius:6px;padding:2px 8px;font-size:12px;margin-left:6px}
+.homebar{position:absolute;left:50%;bottom:9px;transform:translateX(-50%);width:134px;height:5px;border-radius:3px;background:#000;opacity:.85}
+.toast{position:absolute;left:50%;bottom:70px;transform:translateX(-50%) translateY(20px);background:rgba(28,28,30,.92);color:#fff;font-size:14px;padding:10px 18px;border-radius:20px;opacity:0;transition:all .25s;pointer-events:none;white-space:nowrap}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+<div class="phone">
+  <div class="statusbar">
+    <span>19:23</span>
+    <span class="icons">
+      <svg width="18" height="12" viewBox="0 0 18 12" fill="#000"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="6" width="3" height="6" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg>
+      <svg width="17" height="12" viewBox="0 0 17 12" fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4.2C3.5 2.4 5.9 1.6 8.5 1.6s5 .8 7 2.6"/><path d="M4.3 7C5.5 5.9 6.9 5.4 8.5 5.4s3 .5 4.2 1.6"/><circle cx="8.5" cy="10.2" r="1.1" fill="#000" stroke="none"/></svg>
+      <svg width="26" height="13" viewBox="0 0 26 13" fill="none"><rect x=".6" y=".6" width="22" height="11.8" rx="3.4" stroke="#000" stroke-width="1.1" opacity=".4"/><rect x="2.2" y="2.2" width="17" height="8.6" rx="2" fill="#000"/><path d="M24 4.6v3.8c1.1-.4 1.6-1.1 1.6-1.9S25.1 5 24 4.6z" fill="#000" opacity=".4"/></svg>
+    </span>
+  </div>
+  <div class="navbar"><div class="title">搜题</div></div>
+  <div class="scroll">
+
+    <div class="section-title">题库（上传后全量替换）</div>
+    <div class="card">
+      <div class="row"><span class="label">状态</span><span class="value">共 100 题｜单选 60｜多选 30｜判断 10</span></div>
+      <div class="row"><span class="label">更新时间</span><span class="value">2026-12-23 19:20:08</span></div>
+      <div class="row"><button class="action" onclick="toast('打开文件选择器（.xlsx）')">选择文件导入（.xlsx）</button></div>
+    </div>
+
+    <div class="section-title">临时上传（同网络浏览器）</div>
+    <div class="card">
+      <div class="row"><span class="label">开启上传服务</span><div class="toggle on" onclick="this.classList.toggle('on');toast(this.classList.contains('on')?'上传服务已开启':'上传服务已关闭')"><div class="knob"></div></div></div>
+      <div class="row"><span class="mono">http://192.168.1.23:8787</span><button class="action" onclick="copyAddr('http://192.168.1.23:8787')">复制</button></div>
+      <div class="hint">手机和电脑在同一 Wi-Fi 下，用浏览器打开上面的地址，选择 .xlsx 文件点「上传并全量替换」。上传成功后旧题库被整体替换，失败则保留原题库。上传时保持本 App 在前台，用完可关闭本服务。</div>
+    </div>
+
+    <div class="section-title">通知</div>
+    <div class="card">
+      <div class="row"><span class="label">权限</span><span class="value">已开启</span></div>
+      <div class="row"><button class="action" onclick="toast('已请求通知权限')">请求通知权限</button></div>
+    </div>
+
+    <div class="section-title">匹配</div>
+    <div class="card">
+      <div class="slider-wrap">
+        <div class="top"><span>相似度阈值</span><span class="num" id="thVal">0.50</span></div>
+        <input type="range" min="0.30" max="0.80" step="0.05" value="0.50" oninput="document.getElementById('thVal').textContent=(+this.value).toFixed(2)">
+      </div>
+    </div>
+
+    <div class="section-title">使用方式</div>
+    <div class="card">
+      <div class="hint" style="border-top:none">1. 导入题库：点「选择文件导入」选手机「文件」里的题库.xlsx；或在电脑/手机浏览器打开本页显示的局域网地址，上传文件并全量替换。<br>2. 快捷指令新建：添加「截屏」→ 添加「OCR 搜题」（本 App）→ 把截屏输出填入「截图」参数。<br>3. 设置 → 辅助功能 → 触控 → 轻点背面 → 轻点两下 → 选该快捷指令。<br>4. 答题时轻点背面两下，顶部横幅显示答案，当前页面不动。</div>
+    </div>
+
+  </div>
+  <div class="toast" id="toast"></div>
+  <div class="homebar"></div>
+</div>
+<script>
+let t;
+function toast(msg){
+  const el=document.getElementById('toast');
+  el.textContent=msg; el.classList.add('show');
+  clearTimeout(t); t=setTimeout(()=>el.classList.remove('show'),1600);
+}
+function copyAddr(s){
+  try{navigator.clipboard.writeText(s)}catch(e){}
+  toast('已复制：'+s);
+}
+</script>
+</body>
+</html>

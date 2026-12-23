@@ -1,0 +1,46 @@
+name: SouTi
+options:
+  bundleIdPrefix: com.souti
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+
+targets:
+  SouTi:
+    type: application
+    platform: iOS
+    sources:
+      - path: SouTi
+    info:
+      path: SouTi-Info.plist
+      properties:
+        CFBundleDisplayName: 搜题
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSLocalNetworkUsageDescription: 开启上传服务后，允许手机或同一局域网设备访问本机接口上传题库并全量替换。
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.souti.app
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+
+schemes:
+  SouTi:
+    build:
+      targets:
+        SouTi: all
+    run:
+      config: Debug
+    archive:
+      config: Release

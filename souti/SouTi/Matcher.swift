@@ -1,0 +1,369 @@
+import Foundation
+import CoreGraphics
+
+struct ParsedQuery {
+    var stemRaw: String = ""
+    var stemNorm: String = ""
+    var stemBigrams: [String: Int] = [:]
+    var stemTotal: Int = 0
+    var options: [String] = []
+    var optionLetters: [String] = []
+    var optionNorms: [String] = []
+    var optionBigrams: [[String: Int]] = []
+    var optionTotals: [Int] = []
+}
+
+struct MatchResult {
+    let question: Question
+    let score: Double
+    let stemScore: Double
+    let optionScore: Double
+    let margin: Double
+    let answerLetters: String
+    let answerLines: [String]
+    let typeLabel: String
+    let note: String
+}
+
+struct SearchOutcome {
+    let results: [MatchResult]
+    let bestScore: Double
+    let secondScore: Double
+}
+
+enum Matcher {
+    private static let startPatterns: [NSRegularExpression] = [
+        try! NSRegularExpression(pattern: "^\\s*[（(\\[]\\s*([A-Ha-h])\\s*[）)\\]]\\s*(.+)$"),
+        try! NSRegularExpression(pattern: "^\\s*([A-Ha-h])\\s*[.、．:：,，]\\s*(.+)$"),
+        try! NSRegularExpression(pattern: "^\\s*([A-Ha-h])\\s+(.+)$")
+    ]
+    private static let innerPattern = try! NSRegularExpression(pattern: "\\s+([A-Ha-h])\\s*[.、．:：,，]\\s*")
+    private static let numberPrefix = try! NSRegularExpression(pattern: "^\\s*\\d{1,3}\\s*[.、．)）]\\s*")
+
+    static func splitOptionLine(_ line: String) -> [(String, String)] {
+        let ns = line as NSString
+        let full = NSRange(location: 0, length: ns.length)
+        var firstLetter: String?
+        var firstRest: String?
+        for rx in startPatterns {
+            if let m = rx.firstMatch(in: line, range: full), m.numberOfRanges >= 3 {
+                firstLetter = ns.substring(with: m.range(at: 1)).uppercased()
+                firstRest = ns.substring(with: m.range(at: 2))
+                break
+            }
+        }
+        guard let fl = firstLetter, let fr = firstRest else { return [] }
+        var out: [(String, String)] = []
+        let restNS = fr as NSString
+        let restRange = NSRange(location: 0, length: restNS.length)
+        let ms = innerPattern.matches(in: fr, range: restRange)
+        var lastEnd = 0
+        var lastLetter = fl
+        for m in ms {
+            let seg = restNS.substring(with: NSRange(location: lastEnd, length: m.range.location - lastEnd)).trimmingCharacters(in: .whitespaces)
+            out.append((lastLetter, seg))
+            lastLetter = restNS.substring(with: m.range(at: 1)).uppercased()
+            lastEnd = m.range.location + m.range.length
+        }
+        let tail = restNS.substring(from: lastEnd).trimmingCharacters(in: .whitespaces)
+        out.append((lastLetter, tail))
+        return out.filter { !$0.1.isEmpty }
+    }
+
+    private static func isNoise(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        let up = t.uppercased()
+        if t.range(of: "^\\d{1,2}[:：]\\d{2}([:：]\\d{2})?$", options: .regularExpression) != nil { return true }
+        if t.range(of: "^\\d{1,3}%$", options: .regularExpression) != nil { return true }
+        if t.range(of: "^\\d+\\s*/\\s*\\d+$", options: .regularExpression) != nil { return true }
+        if t.range(of: "^第?\\s*\\d+\\s*题$", options: .regularExpression) != nil { return true }
+        if t.range(of: "^\\d+(\\.\\d+)?\\s*分$", options: .regularExpression) != nil { return true }
+        let words: Set<String> = ["5G", "4G", "LTE", "WI-FI", "WIFI", "返回", "取消", "提交", "交卷", "下一题", "上一题", "确认", "关闭", "答题卡", "单选题", "多选题", "判断题", "填空题", "不定项选择题", "单选", "多选", "判断"]
+        if words.contains(up) { return true }
+        if t.contains("倒计时") || t.contains("剩余时间") { return true }
+        return false
+    }
+
+    private static func isJudgeWord(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return ["正确", "错误", "对", "错", "√", "×", "✓", "✗"].contains(t)
+    }
+
+    static func parse(lines: [OCRLine]) -> ParsedQuery {
+        var q = ParsedQuery()
+        let sorted = lines.sorted { $0.top < $1.top }
+        var stemLines: [String] = []
+        var stemClosed = false
+        var options: [(String, String)] = []
+        for l in sorted {
+            if l.top < 0.045 || l.top > 0.96 { continue }
+            var t = l.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.isEmpty { continue }
+            if (l.top < 0.12 || l.top > 0.88) && isNoise(t) { continue }
+            let tokens = t.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            if tokens.count >= 2 && tokens.allSatisfy({ isJudgeWord($0) }) {
+                options = tokens.enumerated().map {
+                    (String(UnicodeScalar(UInt8(65 + min($0.offset, 7)))), $0.element)
+                }
+                stemClosed = true
+                continue
+            }
+            let parts = splitOptionLine(t)
+            if !parts.isEmpty {
+                options.append(contentsOf: parts)
+                stemClosed = true
+            } else if !stemClosed {
+                if stemLines.isEmpty {
+                    let ns = t as NSString
+                    let r = numberPrefix.firstMatch(in: t, range: NSRange(location: 0, length: ns.length))
+                    if let r = r { t = ns.substring(from: r.range.length) }
+                }
+                if !t.isEmpty { stemLines.append(t) }
+            } else if !options.isEmpty {
+                let last = options[options.count - 1]
+                options[options.count - 1] = (last.0, last.1 + t)
+            }
+        }
+        if options.isEmpty {
+            var sl = stemLines
+            var judgeOpts: [String] = []
+            while let last = sl.last, isJudgeWord(last) {
+                judgeOpts.insert(last, at: 0)
+                sl.removeLast()
+            }
+            if judgeOpts.count >= 2 {
+                stemLines = sl
+                options = judgeOpts.enumerated().map {
+                    (String(UnicodeScalar(UInt8(65 + min($0.offset, 7)))), $0.element)
+                }
+            }
+        }
+        q.stemRaw = stemLines.joined(separator: " ")
+        q.stemNorm = TextNormalizer.normalize(q.stemRaw)
+        q.stemBigrams = TextNormalizer.bigrams(q.stemNorm)
+        q.stemTotal = TextNormalizer.total(q.stemBigrams)
+        q.options = options.map { $0.1 }
+        q.optionLetters = options.map { $0.0 }
+        q.optionNorms = q.options.map { TextNormalizer.normalize($0) }
+        q.optionBigrams = q.optionNorms.map { TextNormalizer.bigrams($0) }
+        q.optionTotals = q.optionBigrams.map { TextNormalizer.total($0) }
+        return q
+    }
+
+    static func makeResult(question: Question, query: ParsedQuery, score: Double, stemScore: Double, optionScore: Double, margin: Double) -> MatchResult {
+        let kind = QuestionNormalizer.typeKind(question)
+        let typeLabel: String
+        switch kind {
+        case "judge": typeLabel = "判断"
+        case "multiple": typeLabel = "多选"
+        default: typeLabel = "单选"
+        }
+        var letters = ""
+        var lines: [String] = []
+        var note = ""
+
+        if kind == "judge" {
+            let ansText = QuestionNormalizer.judgeText(question.answer)
+            var letter = ""
+            if !query.optionNorms.isEmpty {
+                for (i, qn) in query.optionNorms.enumerated() where QuestionNormalizer.judgeEquivalent(qn, ansText) {
+                    letter = String(UnicodeScalar(UInt8(65 + min(i, 25))))
+                    break
+                }
+            }
+            letters = letter
+            lines = [letter.isEmpty ? ansText : "\(letter). \(ansText)"]
+        } else {
+            var bankIdxs: [Int] = []
+            let bankLetters = QuestionNormalizer.extractLetters(question.answer)
+            for ch in bankLetters {
+                if let a = ch.asciiValue {
+                    let i = Int(a) - 65
+                    if i >= 0 && i < question.options.count && !bankIdxs.contains(i) { bankIdxs.append(i) }
+                }
+            }
+            if bankIdxs.isEmpty && !question.options.isEmpty {
+                let ansNorm = TextNormalizer.normalize(question.answer)
+                if !ansNorm.isEmpty {
+                    let ab = TextNormalizer.bigrams(ansNorm)
+                    let at = TextNormalizer.total(ab)
+                    var bi = -1
+                    var bs = 0.0
+                    for (j, o) in question.options.enumerated() {
+                        let ob = TextNormalizer.bigrams(TextNormalizer.normalize(o))
+                        let d = TextNormalizer.dice(ab, at, ob, TextNormalizer.total(ob))
+                        if d > bs { bs = d; bi = j }
+                    }
+                    if bi >= 0 && bs >= 0.5 { bankIdxs = [bi] }
+                }
+            }
+            bankIdxs.sort()
+            if bankIdxs.isEmpty {
+                let fallback = question.answerText.isEmpty ? question.answer : question.answerText
+                lines = [fallback]
+            } else {
+                var mapped: [(Int, Int)] = []
+                for bi in bankIdxs {
+                    let bankText = question.options[bi]
+                    var oi = bi
+                    if !query.optionNorms.isEmpty {
+                        let bb = TextNormalizer.bigrams(TextNormalizer.normalize(bankText))
+                        let bt = TextNormalizer.total(bb)
+                        var bj = -1
+                        var bd = 0.0
+                        for (j, qn) in query.optionNorms.enumerated() {
+                            let qb = TextNormalizer.bigrams(qn)
+                            let d = TextNormalizer.dice(bb, bt, qb, TextNormalizer.total(qb))
+                            if d > bd { bd = d; bj = j }
+                        }
+                        if bj >= 0 && bd >= 0.45 {
+                            oi = bj
+                        } else if bi < query.options.count {
+                            oi = bi
+                        } else if bj >= 0 {
+                            oi = bj
+                        } else {
+                            oi = -1
+                        }
+                    }
+                    mapped.append((oi, bi))
+                }
+                if query.optionNorms.isEmpty {
+                    note = "截图未识别到选项，按题库顺序给出"
+                } else if query.options.count != question.options.count {
+                    note = "选项数不一致(截图\(query.options.count)/题库\(question.options.count))"
+                }
+                mapped.sort { $0.0 < $1.0 }
+                var seen = Set<Int>()
+                var ls = ""
+                for (oi, bi) in mapped {
+                    let bankText = question.options[bi]
+                    if oi >= 0 && oi < query.options.count {
+                        if seen.contains(oi) { continue }
+                        seen.insert(oi)
+                        let letter = String(UnicodeScalar(UInt8(65 + min(oi, 25))))
+                        ls.append(letter)
+                        lines.append("\(letter). \(query.options[oi])")
+                    } else {
+                        let letter = String(UnicodeScalar(UInt8(65 + min(max(bi, 0), 25))))
+                        ls.append(letter)
+                        lines.append("\(letter). \(bankText)")
+                    }
+                }
+                letters = ls
+                if lines.isEmpty {
+                    let fallback = question.answerText.isEmpty ? question.answer : question.answerText
+                    lines = [fallback]
+                }
+            }
+        }
+
+        if margin < 0.03 && score < 0.98 {
+            note = note.isEmpty ? "存疑" : note + "｜存疑"
+        }
+        return MatchResult(question: question, score: score, stemScore: stemScore, optionScore: optionScore, margin: margin, answerLetters: letters, answerLines: lines, typeLabel: typeLabel, note: note)
+    }
+
+    static func format(_ r: MatchResult) -> String {
+        var s = "答案：" + (r.answerLetters.isEmpty ? (r.answerLines.first ?? "") : r.answerLetters) + "\n"
+        s += r.answerLines.joined(separator: "\n") + "\n"
+        s += "\(r.typeLabel)｜置信 \(String(format: "%.2f", r.score))"
+        if !r.note.isEmpty { s += "｜" + r.note }
+        return s
+    }
+
+    static func notificationTitle(_ r: MatchResult) -> String {
+        let core = r.answerLetters.isEmpty ? (r.answerLines.first ?? "") : r.answerLetters
+        return (r.note.contains("存疑") ? "存疑｜答案：" : "答案：") + core
+    }
+
+    static func notificationBody(_ r: MatchResult) -> String {
+        var b = r.answerLines.joined(separator: "\n")
+        b += "\n\(r.typeLabel) · 置信 \(String(format: "%.2f", r.score))"
+        if !r.note.isEmpty && !r.note.contains("存疑") { b += " · " + r.note }
+        return b
+    }
+}
+
+final class BankIndex {
+    let questions: [Question]
+    private let stemBigrams: [[String: Int]]
+    private let stemTotals: [Int]
+    private let optionBigrams: [[[String: Int]]]
+    private let optionTotals: [[Int]]
+
+    init(questions: [Question]) {
+        self.questions = questions
+        var sb: [[String: Int]] = []
+        var st: [Int] = []
+        var ob: [[[String: Int]]] = []
+        var ot: [[Int]] = []
+        sb.reserveCapacity(questions.count)
+        st.reserveCapacity(questions.count)
+        ob.reserveCapacity(questions.count)
+        ot.reserveCapacity(questions.count)
+        for q in questions {
+            let b = TextNormalizer.bigrams(TextNormalizer.normalize(q.q))
+            sb.append(b)
+            st.append(TextNormalizer.total(b))
+            var o: [[String: Int]] = []
+            var t: [Int] = []
+            for opt in q.options {
+                let x = TextNormalizer.bigrams(TextNormalizer.normalize(opt))
+                o.append(x)
+                t.append(TextNormalizer.total(x))
+            }
+            ob.append(o)
+            ot.append(t)
+        }
+        self.stemBigrams = sb
+        self.stemTotals = st
+        self.optionBigrams = ob
+        self.optionTotals = ot
+    }
+
+    func search(_ query: ParsedQuery, threshold: Double) -> SearchOutcome {
+        guard !questions.isEmpty else { return SearchOutcome(results: [], bestScore: 0, secondScore: 0) }
+        let hasQOpts = !query.optionBigrams.isEmpty
+        var bestIdx = -1
+        var bestScore = 0.0
+        var secondScore = 0.0
+        var bestStem = 0.0
+        var bestOpt = 0.0
+        for i in questions.indices {
+            let s = TextNormalizer.dice(query.stemBigrams, query.stemTotal, stemBigrams[i], stemTotals[i])
+            var o = 0.0
+            if hasQOpts {
+                let bankOpts = optionBigrams[i]
+                if !bankOpts.isEmpty {
+                    var sum = 0.0
+                    for (qi, qb) in query.optionBigrams.enumerated() {
+                        var m = 0.0
+                        for (bi, bb) in bankOpts.enumerated() {
+                            let d = TextNormalizer.dice(qb, query.optionTotals[qi], bb, optionTotals[i][bi])
+                            if d > m { m = d }
+                        }
+                        sum += m
+                    }
+                    o = sum / Double(query.optionBigrams.count)
+                }
+            }
+            let score = hasQOpts ? 0.7 * s + 0.3 * o : s
+            if bestIdx < 0 || score > bestScore {
+                secondScore = bestScore
+                bestScore = score
+                bestIdx = i
+                bestStem = s
+                bestOpt = o
+            } else if score > secondScore {
+                secondScore = score
+            }
+        }
+        guard bestIdx >= 0, bestScore >= threshold else {
+            return SearchOutcome(results: [], bestScore: max(bestScore, 0), secondScore: max(secondScore, 0))
+        }
+        let margin = bestScore - max(secondScore, 0)
+        let r = Matcher.makeResult(question: questions[bestIdx], query: query, score: bestScore, stemScore: bestStem, optionScore: bestOpt, margin: margin)
+        return SearchOutcome(results: [r], bestScore: bestScore, secondScore: max(secondScore, 0))
+    }
+}
