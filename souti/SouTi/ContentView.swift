@@ -144,19 +144,19 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showLastRun) {
                 NavigationStack {
-                    ScrollView {
-                        Text(lastRunText)
-                            .font(.system(.footnote, design: .monospaced))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding()
-                            .textSelection(.enabled)
-                    }
-                    .navigationTitle("上次识别")
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("关闭") { showLastRun = false }
+                    SelectableTextView(text: lastRunText)
+                        .navigationTitle("上次识别")
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("关闭") { showLastRun = false }
+                            }
                         }
-                    }
+                        .task(id: showLastRun) {
+                            guard showLastRun else { return }
+                            await Task.yield()
+                            let t = LastRun.text
+                            lastRunText = t.isEmpty ? "暂无记录" : t
+                        }
                 }
             }
         }
@@ -224,4 +224,28 @@ struct ActivityView: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+struct SelectableTextView: UIViewRepresentable {
+    let text: String
+
+    func makeUIView(context: Context) -> UITextView {
+        let tv = UITextView()
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.isScrollEnabled = true
+        tv.alwaysBounceVertical = true
+        tv.backgroundColor = .clear
+        tv.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        tv.font = UIFont.monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize, weight: .regular)
+        tv.text = text
+        tv.textColor = .label
+        return tv
+    }
+
+    func updateUIView(_ uiView: UITextView, context: Context) {
+        if uiView.text != text {
+            uiView.text = text
+        }
+    }
 }
