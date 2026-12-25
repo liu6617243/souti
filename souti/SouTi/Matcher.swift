@@ -124,6 +124,39 @@ enum Matcher {
         return sc.value >= 0x4E00 && sc.value <= 0x9FA5
     }
 
+    /// 括号填空符的位置：题干通常在填空符之前，选项不会出现在括号之前。
+    private static func blankIndex(_ s: String) -> Int? {
+        guard let r = s.range(of: "[（(【]\\s*[）)】]", options: .regularExpression) else { return nil }
+        return s.distance(from: s.startIndex, to: r.lowerBound)
+    }
+
+    /// 新题干的判断：括号填空符之前的那段文字，是否在上一行（已并入的选项/上一段）里出现过。
+    /// 出现过 = OCR 把题干的尾巴粘到了选项行末尾，本行是「上一行的续行」；
+    /// 没出现过 = 本行是带括号的新题干，应归到题干而不是续到选项后面。
+    private static func stemBlankContext(_ stemLines: [String]) -> String? {
+        guard let last = stemLines.last, let bi = blankIndex(last) else { return nil }
+        let prefix = String(last.prefix(bi))
+        let norm = TextNormalizer.normalize(prefix)
+        return norm.count >= 2 ? norm : nil
+    }
+
+    private static func mergedTailContext(_ options: [(String, String)]) -> String? {
+        guard let last = options.last else { return nil }
+        let norm = TextNormalizer.normalize(last.1)
+        return norm.count >= 2 ? norm : nil
+    }
+
+    private static func looksLikeNewStem(_ rowText: String, stemLines: [String], options: [(String, String)]) -> Bool {
+        guard let bi = blankIndex(rowText), bi > 0 else { return false }
+        let prefixNorm = TextNormalizer.normalize(String(rowText.prefix(bi)))
+        guard prefixNorm.count >= 2 else { return false }
+        let contexts = [stemBlankContext(stemLines), mergedTailContext(options)].compactMap { $0 }
+        for ctx in contexts where ctx.contains(prefixNorm) || prefixNorm.contains(ctx) {
+            return false
+        }
+        return true
+    }
+
     private static func isWatermarkPattern(_ s: String) -> Bool {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.count >= 3 && t.count <= 24 else { return false }
@@ -253,7 +286,12 @@ enum Matcher {
             if texts.isEmpty { continue }
             if texts.allSatisfy({ isNoiseLine($0) }) { continue }
             if texts.contains(where: { isResultLabel($0) }) {
-                inResult = true
+                // 选项还没收全时，结果区文字也可能是同屏的其他界面内容，先按行内噪声处理；
+                // 只有已经收过 >=2 个选项，才认定进入结果区并截断后续行。
+                if options.count >= 2 {
+                    inResult = true
+                    continue
+                }
                 continue
             }
 
@@ -305,10 +343,38 @@ enum Matcher {
 
             let parts = splitOptionLine(rowText)
             if !parts.isEmpty {
-                for (lt, tx) in parts {
-                    options.append((lt, stripOptionPrefix(lt, tx)))
+                // OCR 有时把题干的尾巴（含括号填空）粘到选项行的末尾，例如
+                // 「A.55kg/m 正线及辅助线采用（ ）kg/m钢轨。」。
+                // 若该选项行的首选项文本里含「括号填空 + 后文」，且括号前的片段不太长，
+                // 就把括号前的文字留作选项内容，括号起的部分当新题干。
+                var stemTaken = false
+                if parts.count == 1, let bi = blankIndex(parts[0].1), bi > 0 {
+                    let seg = parts[0].1
+                    let before = String(seg.prefix(bi))
+                    let after = String(seg.dropFirst(bi))
+                    let beforeNorm = TextNormalizer.normalize(before)
+                    if beforeNorm.count >= 2 && beforeNorm.count <= 12 && !after.isEmpty {
+                        let beforeShare = Double(beforeNorm.count) / Double(max(TextNormalizer.normalize(seg).count, 1))
+                        if beforeShare <= 0.6 {
+                            let prefixOnly = stripOptionPrefix(parts[0].0, before)
+                            options.append((parts[0].0, prefixOnly))
+                            if !stemLines.isEmpty {
+                                // 已有题干（行内含完整题干的情形），只把剩余部分补回题干
+                                stemLines[stemLines.count - 1] = stemLines[stemLines.count - 1] + " " + after
+                            } else {
+                                stemLines.append(after)
+                            }
+                            stemClosed = true
+                            stemTaken = true
+                        }
+                    }
                 }
-                stemClosed = true
+                if !stemTaken {
+                    for (lt, tx) in parts {
+                        options.append((lt, stripOptionPrefix(lt, tx)))
+                    }
+                    stemClosed = true
+                }
             } else if !stemClosed {
                 var t = rowText
                 if stemLines.isEmpty {
@@ -318,8 +384,16 @@ enum Matcher {
                 }
                 if !t.isEmpty && !isNoiseLine(t) { stemLines.append(t) }
             } else if !options.isEmpty {
-                let last = options[options.count - 1]
-                options[options.count - 1] = (last.0, last.1 + rowText)
+                // 选项行之后的这一行：可能是上一选项的续行，也可能是「带括号的新题干」。
+                // 括号前的文字在上一行/题干里出现过 → 续行；没出现过 → 新题干。
+                if looksLikeNewStem(rowText, stemLines: stemLines, options: options) {
+                    stemLines.append(rowText)
+                    stemClosed = false
+                    options = []
+                } else {
+                    let last = options[options.count - 1]
+                    options[options.count - 1] = (last.0, last.1 + rowText)
+                }
             }
         }
         if options.isEmpty {
