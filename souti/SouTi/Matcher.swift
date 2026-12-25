@@ -103,7 +103,7 @@ enum Matcher {
         if t.range(of: "^\\d+\\s*\\S{1,4}\\s*[（(]\\s*\\d+\\s*[）)]$", options: .regularExpression) != nil { return true }
         if t.range(of: "^(展开|展开V|展升)", options: .regularExpression) != nil && t.count <= 6 { return true }
         if ["X", "x", "×", "✕", "✖", "×", "✗"].contains(t) { return true }
-        if t.count <= 1 && loneOptionLetter(t) == nil { return true }
+        if t.count <= 1 && loneOptionLetter(t) == nil && !isJudgeWord(t) { return true }
         if t.range(of: "^[|｜•·\\s]*(单选|多选|判断|填空|简答|不定项)题?\\s*[（(].*[）)]$", options: .regularExpression) != nil { return true }
         if t.range(of: "^(正确|错误|全部|未做|已做|收藏|错题|单选|多选|判断)\\s*[（(]\\s*\\d+\\s*[）)]$", options: .regularExpression) != nil { return true }
         if t.range(of: "^[A-Ha-h]\\s*[.、．]\\s*[A-Ha-h]\\s*[.、．]", options: .regularExpression) != nil { return true }
@@ -321,7 +321,7 @@ enum Matcher {
         filtered = filtered.filter { l in
             let k = TextNormalizer.normalize(l.text)
             let count = freq[k] ?? 0
-            if count >= 2 && k.count <= 12 && splitOptionLine(l.text).isEmpty {
+            if count >= 2 && k.count <= 12 && splitOptionLine(l.text).isEmpty && !isJudgeWord(k) {
                 return false
             }
             return true
@@ -350,7 +350,7 @@ enum Matcher {
                 continue
             }
             let isResult = texts.contains { isResultLabel($0) }
-            let isJudge = texts.count == 1 && isJudgeWord(texts[0])
+            let isJudge = !texts.isEmpty && texts.allSatisfy { isJudgeWord($0) }
             let allNoise = texts.allSatisfy { isNoiseLine($0) } && !isJudge
             let anchor = optionAnchor(rowLines)
             infos.append(RowInfo(texts: texts, isOption: anchor != nil, letter: anchor?.letter ?? "", optionText: anchor?.text ?? "", isResult: isResult, isNoise: allNoise, isJudge: isJudge))
@@ -475,11 +475,19 @@ enum Matcher {
             }
         }
 
-        // 判断题：独立的「正确 / 错误」行 → 拆成选项
-        let judgeRows = infos.filter { $0.isJudge }.map { $0.texts[0] }
-        if options.count < 2 && judgeRows.count >= 2 {
-            options = judgeRows.enumerated().map {
-                (String(UnicodeScalar(UInt8(65 + min($0.offset, 7)))), $0.element)
+        // 判断题：结果区之前的「对 / 错」按钮行 → 拆成选项（只取前两个，避免把结果区的「正确」当选项）
+        if options.count < 2 {
+            var judgeWords: [String] = []
+            for r in infos {
+                if r.isResult { break }
+                if r.texts.isEmpty || !r.texts.allSatisfy({ isJudgeWord($0) }) { continue }
+                for w in r.texts where judgeWords.count < 2 { judgeWords.append(w) }
+                if judgeWords.count >= 2 { break }
+            }
+            if judgeWords.count >= 2 {
+                options = judgeWords.enumerated().map {
+                    (String(UnicodeScalar(UInt8(65 + min($0.offset, 7)))), $0.element)
+                }
             }
         }
         // 判断题兜底：题干末尾单独的「正确 / 错误」→ 拆成选项

@@ -37,6 +37,13 @@ struct ContentView: View {
         return LocalNetwork.ipv4Addresses().map { "http://\($0):\(serverPort)" }
     }
 
+    private var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "-"
+        let build = info?["CFBundleVersion"] as? String ?? "-"
+        return "\(short) (\(build))"
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -94,6 +101,9 @@ struct ContentView: View {
                         UIPasteboard.general.string = LastRun.text.isEmpty ? "" : LastRun.text
                         toast = LastRun.text.isEmpty ? "暂无记录" : "已复制，可粘贴到聊天里发我"
                     }
+                }
+                Section("关于") {
+                    LabeledContent("版本", value: appVersion)
                 }
                 Section("使用方式") {
                     Text("1. 导入题库：点「选择文件导入」选手机「文件」里的题库.xlsx；或在电脑/手机浏览器打开本页显示的局域网地址，上传文件并全量替换。\n2. 快捷指令新建：添加「截屏」→ 添加「OCR 搜题」（本 App）→ 把截屏输出填入「截图」参数。\n3. 设置 → 辅助功能 → 触控 → 轻点背面 → 轻点两下 → 选该快捷指令。\n4. 答题时轻点背面两下，顶部横幅显示答案，当前页面不动。")
