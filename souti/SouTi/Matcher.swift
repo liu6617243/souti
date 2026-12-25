@@ -76,7 +76,9 @@ enum Matcher {
         "答题卡", "单选题", "多选题", "判断题", "填空题", "简答题", "不定项选择题",
         "单选", "多选", "判断", "不定项",
         "收藏", "笔记", "已掌握", "未掌握", "易错题", "错题", "错题本", "看答案", "查看答案",
-        "解析", "纠错", "报错", "分享", "设置", "全部", "已做", "未做", "背题", "练习"
+        "解析", "纠错", "报错", "分享", "设置", "全部", "已做", "未做", "背题", "练习",
+        "展开", "收起", "正确选择", "你的选择", "正确答案", "参考答案", "我的答案",
+        "答对", "答错", "已答", "未答", "提交答案", "现在", "刚刚"
     ]
 
     private static func isNoise(_ s: String) -> Bool {
@@ -88,6 +90,13 @@ enum Matcher {
         if t.range(of: "^\\d+\\s*/\\s*\\d+$", options: .regularExpression) != nil { return true }
         if t.range(of: "^第?\\s*\\d+\\s*题$", options: .regularExpression) != nil { return true }
         if t.range(of: "^\\d+(\\.\\d+)?\\s*分$", options: .regularExpression) != nil { return true }
+        if t.range(of: "^\\d+(\\s+\\d+)+$", options: .regularExpression) != nil { return true }
+        if t.range(of: "^\\d+\\.\\d+%?$", options: .regularExpression) != nil { return true }
+        if t.range(of: "^\\d{1,2}$", options: .regularExpression) != nil { return true }
+        if t.range(of: "^答案\\s*[:：]", options: .regularExpression) != nil { return true }
+        if t.range(of: "^(单选|多选|判断|填空|简答|不定项)题?\\s*[（(].*[）)]$", options: .regularExpression) != nil { return true }
+        if t.range(of: "^[A-Ha-h]\\s*[.、．]\\s*[A-Ha-h]\\s*[.、．]", options: .regularExpression) != nil { return true }
+        if t.contains("置信") { return true }
         if noiseWords.contains(up) { return true }
         if t.contains("倒计时") || t.contains("剩余时间") { return true }
         return false
@@ -98,8 +107,63 @@ enum Matcher {
         if t.isEmpty { return true }
         if isNoise(t) { return true }
         let tokens = t.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        if tokens.count >= 2 && tokens.allSatisfy({ isNoise($0) }) { return true }
+        if tokens.count >= 2 && tokens.allSatisfy({ isNoise($0) || loneOptionLetter($0) != nil }) { return true }
         return false
+    }
+
+    private static func isResultLabel(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        for k in ["正确选择", "你的选择", "正确答案", "参考答案", "我的答案", "答对", "答错"] where t.contains(k) {
+            return true
+        }
+        return false
+    }
+
+    private static func isCJKChar(_ ch: Character) -> Bool {
+        guard ch.unicodeScalars.count == 1, let sc = ch.unicodeScalars.first else { return false }
+        return sc.value >= 0x4E00 && sc.value <= 0x9FA5
+    }
+
+    private static func isWatermarkPattern(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count >= 3 && t.count <= 24 else { return false }
+        let seps: [Character] = ["-", "—", "–", "·", "•", "_", "|"]
+        guard let sepIdx = t.firstIndex(where: { seps.contains($0) }) else { return false }
+        let left = t[..<sepIdx].trimmingCharacters(in: .whitespaces)
+        let right = t[t.index(after: sepIdx)...].trimmingCharacters(in: .whitespaces)
+        guard !left.isEmpty, !right.isEmpty else { return false }
+        return left.allSatisfy(isCJKChar) && right.allSatisfy(isCJKChar)
+    }
+
+    private static func stripOptionPrefix(_ letter: String, _ text: String) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let up = t.uppercased()
+        let chars = Array(up)
+        if chars.count >= 2, String(chars[0]) == letter,
+           [".", "、", "．", ":", "：", ",", "，", " "].contains(String(chars[1])) {
+            return String(t.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return t
+    }
+
+    private static let watermarkFragmentPattern = try! NSRegularExpression(
+        pattern: "[\\u4e00-\\u9fa5]{1,10}\\s*[-—–·•_|]\\s*[\\u4e00-\\u9fa5]{1,12}"
+    )
+
+    /// 去掉混在行内的水印片段（中文-中文 形状），整行都是该片段时不处理，交给频次判定，避免误删正常题干。
+    private static func stripWatermark(_ s: String) -> String {
+        var t = s
+        for _ in 0..<3 {
+            let ns = t as NSString
+            let range = NSRange(location: 0, length: ns.length)
+            guard let m = watermarkFragmentPattern.firstMatch(in: t, range: range) else { break }
+            let frag = ns.substring(with: m.range)
+            if frag.count > 16 { break }
+            let rest = ns.replacingCharacters(in: m.range, with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            if rest.isEmpty { break }
+            t = rest
+        }
+        return t.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private struct OCRRow {
@@ -150,36 +214,61 @@ enum Matcher {
 
     static func parse(lines: [OCRLine]) -> ParsedQuery {
         var q = ParsedQuery()
-        let filtered = lines.filter { l in
+        var filtered: [OCRLine] = []
+        for l in lines {
             let t = l.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if t.isEmpty { return false }
-            if l.top < 0.03 || l.top > 0.97 { return false }
+            if t.isEmpty { continue }
+            if l.top < 0.03 || l.top > 0.97 { continue }
+            if isWatermarkPattern(t) { continue }
+            filtered.append(l)
+        }
+
+        // 水印通用过滤：同一段文字在整张图里重复出现 >= 2 次，且不是选项行
+        var freq: [String: Int] = [:]
+        for l in filtered {
+            let k = TextNormalizer.normalize(l.text)
+            if !k.isEmpty { freq[k, default: 0] += 1 }
+        }
+        filtered = filtered.filter { l in
+            let k = TextNormalizer.normalize(l.text)
+            let count = freq[k] ?? 0
+            if count >= 2 && k.count <= 12 && splitOptionLine(l.text).isEmpty {
+                return false
+            }
             return true
         }
+
         let rows = groupRows(filtered)
         var stemLines: [String] = []
         var stemClosed = false
         var options: [(String, String)] = []
         var pendingLetter: String?
+        var inResult = false
 
         for row in rows {
+            if inResult { continue }
             let rowLines = row.lines.sorted { $0.left < $1.left }
-            let texts = rowLines.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            let texts = rowLines.map { stripWatermark($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                .filter { !$0.isEmpty }
             if texts.isEmpty { continue }
             if texts.allSatisfy({ isNoiseLine($0) }) { continue }
+            if texts.contains(where: { isResultLabel($0) }) {
+                inResult = true
+                continue
+            }
 
             // 行首是独立的选项字母（如圆圈「A」与右侧文本分成两个 OCR 框）
             if let first = rowLines.first, let letter = loneOptionLetter(first.text) {
-                let restText = rowLines.dropFirst()
-                    .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                let restRaw = rowLines.dropFirst()
+                    .map { stripWatermark($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
                     .filter { !$0.isEmpty }
                     .joined(separator: " ")
-                if restText.isEmpty {
+                if restRaw.isEmpty {
                     if pendingLetter == nil { pendingLetter = letter }
                     continue
                 }
-                if !isNoiseLine(restText) {
-                    options.append((letter, restText))
+                if !isNoiseLine(restRaw) {
+                    options.append((letter, stripOptionPrefix(letter, restRaw)))
                     stemClosed = true
                     pendingLetter = nil
                     continue
@@ -191,7 +280,7 @@ enum Matcher {
             // 上一行只有选项字母，本行作为它的选项文本
             if let pl = pendingLetter {
                 if loneOptionLetter(rowText) == nil && !isNoiseLine(rowText) {
-                    options.append((pl, rowText))
+                    options.append((pl, stripOptionPrefix(pl, rowText)))
                     stemClosed = true
                     pendingLetter = nil
                     continue
@@ -208,9 +297,17 @@ enum Matcher {
                 continue
             }
 
+            // 选项之后单独出现的「正确/错误」是答题结果标签，不是新选项
+            if stemClosed && options.count >= 2 && isJudgeWord(rowText) && rowText.count <= 2 {
+                inResult = true
+                continue
+            }
+
             let parts = splitOptionLine(rowText)
             if !parts.isEmpty {
-                options.append(contentsOf: parts)
+                for (lt, tx) in parts {
+                    options.append((lt, stripOptionPrefix(lt, tx)))
+                }
                 stemClosed = true
             } else if !stemClosed {
                 var t = rowText
