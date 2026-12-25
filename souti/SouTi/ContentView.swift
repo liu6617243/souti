@@ -14,6 +14,7 @@ struct ContentView: View {
     @State private var serverOn = false
     @State private var serverPort: UInt16 = 0
     @State private var toast = ""
+    @State private var exportItem: ExportItem?
 
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
@@ -42,6 +43,7 @@ struct ContentView: View {
                     LabeledContent("状态", value: bankSummary)
                     LabeledContent("更新时间", value: bankUpdated)
                     Button("选择文件导入（.xlsx）") { showImporter = true }
+                    Button("导出题库（.xlsx）") { doExport() }
                     if !toast.isEmpty {
                         Text(toast).font(.footnote).foregroundStyle(.secondary)
                     }
@@ -121,6 +123,9 @@ struct ContentView: View {
                 case .failure(let e): toast = "导入失败：\(e.localizedDescription)"
                 }
             }
+            .sheet(item: $exportItem) { item in
+                ActivityView(activityItems: [item.url])
+            }
         }
     }
 
@@ -162,4 +167,28 @@ struct ContentView: View {
             toast = "导入失败：\(error.localizedDescription)"
         }
     }
+
+    private func doExport() {
+        do {
+            let url = try BankStore.shared.exportXLSXFile()
+            exportItem = ExportItem(url: url)
+        } catch {
+            toast = "导出失败：\(error.localizedDescription)"
+        }
+    }
+}
+
+struct ExportItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+struct ActivityView: UIViewControllerRepresentable {
+    let activityItems: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

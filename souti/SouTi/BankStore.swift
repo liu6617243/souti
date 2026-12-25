@@ -157,4 +157,22 @@ final class BankStore {
         let data = try Data(contentsOf: url)
         return try replace(data: data, source: url.lastPathComponent)
     }
+
+    /// 把当前题库导出为 .xlsx，写入临时目录并返回可分享的文件地址。
+    func exportXLSXFile() throws -> URL {
+        let qs = questions
+        guard !qs.isEmpty else { throw BankError.emptyResult }
+        let data = XLSXWriter.makeXLSX(questions: qs)
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "yyyyMMdd-HHmm"
+        let name = "题库-\(f.string(from: Date())).xlsx"
+        let dir = fm.temporaryDirectory.appendingPathComponent("souti-export", isDirectory: true)
+        if !fm.fileExists(atPath: dir.path) {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        let url = dir.appendingPathComponent(name)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
 }
