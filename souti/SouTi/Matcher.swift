@@ -78,7 +78,7 @@ enum Matcher {
         "收藏", "笔记", "已掌握", "未掌握", "易错题", "错题", "错题本", "看答案", "查看答案",
         "解析", "纠错", "报错", "分享", "设置", "全部", "已做", "未做", "背题", "练习",
         "展开", "收起", "正确选择", "你的选择", "正确答案", "参考答案", "我的答案",
-        "答对", "答错", "已答", "未答", "提交答案", "现在", "刚刚"
+        "答对", "答错", "已答", "未答", "提交答案", "现在", "刚刚", "正确", "错误"
     ]
 
     private static func isNoise(_ s: String) -> Bool {
@@ -103,7 +103,7 @@ enum Matcher {
         if t.range(of: "^\\d+\\s*\\S{1,4}\\s*[（(]\\s*\\d+\\s*[）)]$", options: .regularExpression) != nil { return true }
         if t.range(of: "^(展开|展开V|展升)", options: .regularExpression) != nil && t.count <= 6 { return true }
         if ["X", "x", "×", "✕", "✖", "×", "✗"].contains(t) { return true }
-        if t.count <= 1 { return true }
+        if t.count <= 1 && loneOptionLetter(t) == nil { return true }
         if t.range(of: "^(单选|多选|判断|填空|简答|不定项)题?\\s*[（(].*[）)]$", options: .regularExpression) != nil { return true }
         if t.range(of: "^[A-Ha-h]\\s*[.、．]\\s*[A-Ha-h]\\s*[.、．]", options: .regularExpression) != nil { return true }
         if t.contains("置信") { return true }
@@ -142,39 +142,6 @@ enum Matcher {
     private static func isCJKChar(_ ch: Character) -> Bool {
         guard ch.unicodeScalars.count == 1, let sc = ch.unicodeScalars.first else { return false }
         return sc.value >= 0x4E00 && sc.value <= 0x9FA5
-    }
-
-    /// 括号填空符的位置：题干通常在填空符之前，选项不会出现在括号之前。
-    private static func blankIndex(_ s: String) -> Int? {
-        guard let r = s.range(of: "[（(【]\\s*[）)】]", options: .regularExpression) else { return nil }
-        return s.distance(from: s.startIndex, to: r.lowerBound)
-    }
-
-    /// 新题干的判断：括号填空符之前的那段文字，是否在上一行（已并入的选项/上一段）里出现过。
-    /// 出现过 = OCR 把题干的尾巴粘到了选项行末尾，本行是「上一行的续行」；
-    /// 没出现过 = 本行是带括号的新题干，应归到题干而不是续到选项后面。
-    private static func stemBlankContext(_ stemLines: [String]) -> String? {
-        guard let last = stemLines.last, let bi = blankIndex(last) else { return nil }
-        let prefix = String(last.prefix(bi))
-        let norm = TextNormalizer.normalize(prefix)
-        return norm.count >= 2 ? norm : nil
-    }
-
-    private static func mergedTailContext(_ options: [(String, String)]) -> String? {
-        guard let last = options.last else { return nil }
-        let norm = TextNormalizer.normalize(last.1)
-        return norm.count >= 2 ? norm : nil
-    }
-
-    private static func looksLikeNewStem(_ rowText: String, stemLines: [String], options: [(String, String)]) -> Bool {
-        guard let bi = blankIndex(rowText), bi > 0 else { return false }
-        let prefixNorm = TextNormalizer.normalize(String(rowText.prefix(bi)))
-        guard prefixNorm.count >= 2 else { return false }
-        let contexts = [stemBlankContext(stemLines), mergedTailContext(options)].compactMap { $0 }
-        for ctx in contexts where ctx.contains(prefixNorm) || prefixNorm.contains(ctx) {
-            return false
-        }
-        return true
     }
 
     private static func isWatermarkPattern(_ s: String) -> Bool {
@@ -265,6 +232,33 @@ enum Matcher {
         return ["正确", "错误", "对", "错", "√", "×", "✓", "✗"].contains(t)
     }
 
+    /// 选项锚点：这一行是不是选项行（A/B/C/D 开头，允许孤立字母框 + 右侧文本分框）。
+    private static func optionAnchor(_ rowLines: [OCRLine]) -> (letter: String, text: String)? {
+        let sorted = rowLines.sorted { $0.left < $1.left }
+        guard !sorted.isEmpty else { return nil }
+        let firstText = stripWatermark(sorted[0].text.trimmingCharacters(in: .whitespacesAndNewlines))
+        // 1) 整行本身就是选项（A: A.55kg/m、A.55kg/m、A 55kg/m）
+        let parts = splitOptionLine(firstText)
+        if !parts.isEmpty {
+            return (parts[0].0, stripOptionPrefix(parts[0].0, parts[0].1))
+        }
+        // 2) 行首是独立的选项字母框（圆圈 A 与文本分成两个 OCR 框）
+        if let letter = loneOptionLetter(firstText) {
+            let rest = sorted.dropFirst()
+                .map { stripWatermark($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+            if rest.isEmpty {
+                // 字母单独成行，文本在下一行，先占位，选项收集时由 pendingLetter 续上
+                return (letter, "")
+            }
+            if !isNoiseLine(rest) {
+                return (letter, stripOptionPrefix(letter, rest))
+            }
+        }
+        return nil
+    }
+
     static func parse(lines: [OCRLine]) -> ParsedQuery {
         var q = ParsedQuery()
         var filtered: [OCRLine] = []
@@ -273,12 +267,12 @@ enum Matcher {
             if t.isEmpty { continue }
             if l.top < 0.03 || l.top > 0.97 { continue }
             if isWatermarkPattern(t) { continue }
-            // 顶部通知横幅（答案：X / B.50kg/m / 单选 · 置信 0.55）整段丢弃，防止混进题干或选项
             if l.top < 0.16 && isBannerLine(t) { continue }
+            if l.top < 0.16 && loneOptionLetter(t) != nil { continue }
             filtered.append(l)
         }
 
-        // 水印通用过滤：同一段文字在整张图里重复出现 >= 2 次，且不是选项行
+        // 水印通用过滤：同一段文字重复出现 >= 2 次，且不是选项行
         var freq: [String: Int] = [:]
         for l in filtered {
             let k = TextNormalizer.normalize(l.text)
@@ -294,145 +288,160 @@ enum Matcher {
         }
 
         let rows = groupRows(filtered)
-        var stemLines: [String] = []
-        var stemClosed = false
-        var options: [(String, String)] = []
-        var pendingLetter: String?
-        var inResult = false
 
+        struct RowInfo {
+            var texts: [String]
+            var isOption: Bool
+            var letter: String
+            var optionText: String
+            var isResult: Bool
+            var isNoise: Bool
+            var isJudge: Bool
+        }
+        var infos: [RowInfo] = []
         for row in rows {
-            if inResult { continue }
             let rowLines = row.lines.sorted { $0.left < $1.left }
             let texts = rowLines.map { stripWatermark($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 .filter { !$0.isEmpty }
-            if texts.isEmpty { continue }
-            if texts.allSatisfy({ isNoiseLine($0) }) { continue }
-            if texts.contains(where: { isResultLabel($0) }) {
-                // 选项还没收全时，结果区文字也可能是同屏的其他界面内容，先按行内噪声处理；
-                // 只有已经收过 >=2 个选项，才认定进入结果区并截断后续行。
-                if options.count >= 2 {
-                    inResult = true
-                    continue
-                }
+            if texts.isEmpty {
+                infos.append(RowInfo(texts: [], isOption: false, letter: "", optionText: "", isResult: false, isNoise: true, isJudge: false))
                 continue
             }
+            let isResult = texts.contains { isResultLabel($0) }
+            let isJudge = texts.count == 1 && isJudgeWord(texts[0])
+            let allNoise = texts.allSatisfy { isNoiseLine($0) } && !isJudge
+            let anchor = optionAnchor(rowLines)
+            infos.append(RowInfo(texts: texts, isOption: anchor != nil, letter: anchor?.letter ?? "", optionText: anchor?.text ?? "", isResult: isResult, isNoise: allNoise, isJudge: isJudge))
+        }
 
-            // 行首是独立的选项字母（如圆圈「A」与右侧文本分成两个 OCR 框）
-            if let first = rowLines.first, let letter = loneOptionLetter(first.text) {
-                let restRaw = rowLines.dropFirst()
-                    .map { stripWatermark($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
-                    .filter { !$0.isEmpty }
-                    .joined(separator: " ")
-                if restRaw.isEmpty {
-                    if pendingLetter == nil { pendingLetter = letter }
-                    continue
-                }
-                if !isNoiseLine(restRaw) {
-                    options.append((letter, stripOptionPrefix(letter, restRaw)))
-                    stemClosed = true
-                    pendingLetter = nil
-                    continue
-                }
-            }
-
-            let rowText = texts.joined(separator: " ")
-
-            // 上一行只有选项字母，本行作为它的选项文本
-            if let pl = pendingLetter {
-                if loneOptionLetter(rowText) == nil && !isNoiseLine(rowText) {
-                    options.append((pl, stripOptionPrefix(pl, rowText)))
-                    stemClosed = true
-                    pendingLetter = nil
-                    continue
-                }
-                pendingLetter = nil
-            }
-
-            let tokens = rowText.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-            if tokens.count >= 2 && tokens.allSatisfy({ isJudgeWord($0) }) {
-                options = tokens.enumerated().map {
-                    (String(UnicodeScalar(UInt8(65 + min($0.offset, 7)))), $0.element)
-                }
-                stemClosed = true
-                continue
-            }
-
-            // 选项之后单独出现的「正确/错误」是答题结果标签，不是新选项
-            if stemClosed && options.count >= 2 && isJudgeWord(rowText) && rowText.count <= 2 {
-                inResult = true
-                continue
-            }
-
-            let parts = splitOptionLine(rowText)
-            if !parts.isEmpty {
-                // OCR 有时把题干的尾巴（含括号填空）粘到选项行的末尾，例如
-                // 「A.55kg/m 正线及辅助线采用（ ）kg/m钢轨。」。
-                // 若该选项行的首选项文本里含「括号填空 + 后文」，且括号前的片段不太长，
-                // 就把括号前的文字留作选项内容，括号起的部分当新题干。
-                var stemTaken = false
-                if parts.count == 1, let bi = blankIndex(parts[0].1), bi > 0 {
-                    let seg = parts[0].1
-                    let before = String(seg.prefix(bi))
-                    let after = String(seg.dropFirst(bi))
-                    let beforeNorm = TextNormalizer.normalize(before)
-                    if beforeNorm.count >= 2 && beforeNorm.count <= 12 && !after.isEmpty {
-                        let beforeShare = Double(beforeNorm.count) / Double(max(TextNormalizer.normalize(seg).count, 1))
-                        if beforeShare <= 0.6 {
-                            let prefixOnly = stripOptionPrefix(parts[0].0, before)
-                            options.append((parts[0].0, prefixOnly))
-                            if !stemLines.isEmpty {
-                                // 已有题干（行内含完整题干的情形），只把剩余部分补回题干
-                                stemLines[stemLines.count - 1] = stemLines[stemLines.count - 1] + " " + after
-                            } else {
-                                stemLines.append(after)
-                            }
-                            stemClosed = true
-                            stemTaken = true
-                        }
-                    }
-                }
-                if !stemTaken {
-                    for (lt, tx) in parts {
-                        options.append((lt, stripOptionPrefix(lt, tx)))
-                    }
-                    stemClosed = true
-                }
-            } else if !stemClosed {
-                var t = rowText
-                if stemLines.isEmpty {
-                    let ns = t as NSString
-                    let r = numberPrefix.firstMatch(in: t, range: NSRange(location: 0, length: ns.length))
-                    if let r = r { t = ns.substring(from: r.range.length) }
-                }
-                if !t.isEmpty && !isNoiseLine(t) && !isBannerLine(t) { stemLines.append(t) }
-            } else if !options.isEmpty {
-                // 选项行之后的这一行：可能是上一选项的续行，也可能是「带括号的新题干」。
-                // 括号前的文字在上一行/题干里出现过 → 续行；没出现过 → 新题干。
-                if looksLikeNewStem(rowText, stemLines: stemLines, options: options) {
-                    stemLines.append(rowText)
-                    stemClosed = false
-                    options = []
-                } else {
-                    let last = options[options.count - 1]
-                    options[options.count - 1] = (last.0, last.1 + rowText)
-                }
+        // 1) 锚点：第一个选项行（优先 A 开头且带文本）
+        var firstOptRow = -1
+        for (i, r) in infos.enumerated() where r.isOption && r.letter == "A" && !r.optionText.isEmpty {
+            firstOptRow = i
+            break
+        }
+        if firstOptRow < 0 {
+            for (i, r) in infos.enumerated() where r.isOption && !r.optionText.isEmpty {
+                firstOptRow = i
+                break
             }
         }
+        if firstOptRow < 0 {
+            for (i, r) in infos.enumerated() where r.isOption {
+                firstOptRow = i
+                break
+            }
+        }
+
+        // 2) 收集选项：从锚点起连续收；遇到结果区或「不像选项的行」就停
+        var options: [(String, String)] = []
+        var pendingLetter: String?
+        if firstOptRow >= 0 {
+            var i = firstOptRow
+            while i < infos.count {
+                let r = infos[i]
+                if r.isResult { break }
+                if r.isJudge && options.count >= 2 { break }
+                if r.isNoise {
+                    // 单独一行只有选项字母（如「A」），记下来等下一行当它的文本
+                    if pendingLetter == nil, let lone = loneOptionLetter(r.texts.joined(separator: " ")) {
+                        pendingLetter = lone
+                    }
+                    i += 1
+                    continue
+                }
+                if r.isOption {
+                    if r.optionText.isEmpty {
+                        pendingLetter = r.letter
+                    } else {
+                        options.append((r.letter, r.optionText))
+                        pendingLetter = nil
+                    }
+                    i += 1
+                    continue
+                }
+                if let pl = pendingLetter, r.texts.count == 1 {
+                    options.append((pl, stripOptionPrefix(pl, r.texts[0])))
+                    pendingLetter = nil
+                    i += 1
+                    continue
+                }
+                // 非选项行：只有上一选项很短（<=6 字符）时才拼回去，否则视为界面残片
+                if let last = options.last, r.texts.count == 1 {
+                    let t = r.texts[0]
+                    if last.1.count <= 6 && t.count <= 12 && !isNoiseLine(t) && !isResultLabel(t) {
+                        options[options.count - 1] = (last.0, last.1 + " " + t)
+                        i += 1
+                        continue
+                    }
+                }
+                break
+            }
+        }
+
+        // 3) 题干：锚点之前最近的有效行（太短 <6 字则再拼一行）
+        var stemParts: [String] = []
+        if firstOptRow > 0 {
+            var i = firstOptRow - 1
+            while i >= 0 && stemParts.count < 3 {
+                let r = infos[i]
+                if !r.isNoise && !r.isResult && !r.isJudge {
+                    let joined = r.texts.joined(separator: " ")
+                    if !joined.isEmpty {
+                        stemParts.insert(joined, at: 0)
+                        if joined.count >= 6 { break }
+                    }
+                }
+                i -= 1
+            }
+        }
+        // 4) 兜底：题干可能在选项下方（结果区之前取最长有效行）
+        if stemParts.isEmpty && firstOptRow >= 0 {
+            var best = ""
+            var i = firstOptRow + 1
+            while i < infos.count {
+                let r = infos[i]
+                if r.isResult { break }
+                if !r.isNoise && !r.isOption && !r.isJudge {
+                    let joined = r.texts.joined(separator: " ")
+                    if joined.count > best.count { best = joined }
+                }
+                i += 1
+            }
+            if !best.isEmpty { stemParts = [best] }
+        }
+        // 5) 完全没有选项行时（判断题 / 纯题干）：把有效行依次都当题干
+        if firstOptRow < 0 {
+            for r in infos where !r.isNoise && !r.isResult && !r.isJudge {
+                let joined = r.texts.joined(separator: " ")
+                if !joined.isEmpty { stemParts.append(joined) }
+            }
+        }
+
+        // 判断题：独立的「正确 / 错误」行 → 拆成选项
+        let judgeRows = infos.filter { $0.isJudge }.map { $0.texts[0] }
+        if options.count < 2 && judgeRows.count >= 2 {
+            options = judgeRows.enumerated().map {
+                (String(UnicodeScalar(UInt8(65 + min($0.offset, 7)))), $0.element)
+            }
+        }
+        // 判断题兜底：题干末尾单独的「正确 / 错误」→ 拆成选项
         if options.isEmpty {
-            var sl = stemLines
+            var sl = stemParts
             var judgeOpts: [String] = []
             while let last = sl.last, isJudgeWord(last) {
                 judgeOpts.insert(last, at: 0)
                 sl.removeLast()
             }
             if judgeOpts.count >= 2 {
-                stemLines = sl
+                stemParts = sl
                 options = judgeOpts.enumerated().map {
                     (String(UnicodeScalar(UInt8(65 + min($0.offset, 7)))), $0.element)
                 }
             }
         }
-        q.stemRaw = stemLines.joined(separator: " ")
+
+        q.stemRaw = stemParts.joined(separator: " ")
         q.stemNorm = TextNormalizer.normalize(q.stemRaw)
         q.stemBigrams = TextNormalizer.bigrams(q.stemNorm)
         q.stemTotal = TextNormalizer.total(q.stemBigrams)
