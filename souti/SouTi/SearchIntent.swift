@@ -32,18 +32,12 @@ struct SearchIntent: AppIntent {
     static var description = IntentDescription("对截图做 OCR 并在本地题库中匹配，用通知横幅显示答案")
     static var openAppWhenRun: Bool = false
 
-    @Parameter(title: "截图", supportedTypeIdentifiers: ["public.image"], inputConnectionBehavior: .connectToPreviousIntentResult)
-    var image: IntentFile?
-
-    @Parameter(title: "截图Base64（可选备用）")
+    @Parameter(title: "截图", inputConnectionBehavior: .connectToPreviousIntentResult)
     var imageBase64: String?
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         var decoded: UIImage?
-        if let data = image?.data, !data.isEmpty {
-            decoded = UIImage(data: data)
-        }
-        if decoded == nil, let raw = imageBase64?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+        if let raw = imageBase64?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
             var s = raw
             if let r = s.range(of: "base64,") { s = String(s[r.upperBound...]) }
             if let d = Data(base64Encoded: s, options: .ignoreUnknownCharacters) {
@@ -51,7 +45,7 @@ struct SearchIntent: AppIntent {
             }
         }
         guard let ui = decoded else {
-            await Notifier.post(title: "截图无法解析", body: "请删除本动作后重新添加，或把「截屏」输出经「Base64 编码」填入备用参数")
+            await Notifier.post(title: "截图无法解析", body: "请把「截屏」输出经「Base64 编码」接入本动作的「截图」参数")
             return .result(dialog: "截图无法解析")
         }
         let lines = (try? await OCRService.recognize(image: ui)) ?? []
