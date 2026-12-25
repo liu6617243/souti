@@ -19,8 +19,8 @@ targets:
       path: SouTi-Info.plist
       properties:
         CFBundleDisplayName: 搜题
-        CFBundleShortVersionString: "1.5"
-        CFBundleVersion: "6"
+        CFBundleShortVersionString: "1.6"
+        CFBundleVersion: "7"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
