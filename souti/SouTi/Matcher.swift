@@ -104,7 +104,8 @@ enum Matcher {
         if t.range(of: "^(展开|展开V|展升)", options: .regularExpression) != nil && t.count <= 6 { return true }
         if ["X", "x", "×", "✕", "✖", "×", "✗"].contains(t) { return true }
         if t.count <= 1 && loneOptionLetter(t) == nil { return true }
-        if t.range(of: "^(单选|多选|判断|填空|简答|不定项)题?\\s*[（(].*[）)]$", options: .regularExpression) != nil { return true }
+        if t.range(of: "^[|｜•·\\s]*(单选|多选|判断|填空|简答|不定项)题?\\s*[（(].*[）)]$", options: .regularExpression) != nil { return true }
+        if t.range(of: "^(正确|错误|全部|未做|已做|收藏|错题|单选|多选|判断)\\s*[（(]\\s*\\d+\\s*[）)]$", options: .regularExpression) != nil { return true }
         if t.range(of: "^[A-Ha-h]\\s*[.、．]\\s*[A-Ha-h]\\s*[.、．]", options: .regularExpression) != nil { return true }
         if t.contains("置信") { return true }
         if noiseWords.contains(up) { return true }
@@ -142,6 +143,45 @@ enum Matcher {
     private static func isCJKChar(_ ch: Character) -> Bool {
         guard ch.unicodeScalars.count == 1, let sc = ch.unicodeScalars.first else { return false }
         return sc.value >= 0x4E00 && sc.value <= 0x9FA5
+    }
+
+    /// 像不像题干：带括号填空符、带问号，或足够长（>=8 个有效字符）。
+    private static func isStemLike(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.range(of: "[（(【]\\s*[）)】]", options: .regularExpression) != nil { return true }
+        if t.contains("？") || t.contains("?") { return true }
+        return TextNormalizer.normalize(t).count >= 8
+    }
+
+    /// 斜向水印被 OCR 切碎后留下的残片：短中文片段之间共享 bigram（如「真班站长」「值班站长」）。
+    private static func watermarkFragments(_ texts: [String]) -> Set<String> {
+        var cands: [String] = []
+        for raw in texts {
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.count < 2 || t.count > 8 { continue }
+            if !t.allSatisfy(isCJKChar) { continue }
+            if !splitOptionLine(t).isEmpty { continue }
+            if isNoiseLine(t) || isResultLabel(t) || isJudgeWord(t) { continue }
+            cands.append(t)
+        }
+        var out: Set<String> = []
+        for i in 0..<cands.count {
+            let a = cands[i]
+            let ac = Array(a)
+            if ac.count < 2 { continue }
+            var hit = false
+            for j in 0..<cands.count where j != i && !hit {
+                let b = cands[j]
+                for x in 0..<(ac.count - 1) {
+                    if b.contains(String(ac[x...x + 1])) {
+                        out.insert(a)
+                        hit = true
+                        break
+                    }
+                }
+            }
+        }
+        return out
     }
 
     private static func isWatermarkPattern(_ s: String) -> Bool {
@@ -287,6 +327,8 @@ enum Matcher {
             return true
         }
 
+        let frags = watermarkFragments(filtered.map { $0.text })
+
         let rows = groupRows(filtered)
 
         struct RowInfo {
@@ -369,7 +411,7 @@ enum Matcher {
                 // 非选项行：只有上一选项很短（<=6 字符）时才拼回去，否则视为界面残片
                 if let last = options.last, r.texts.count == 1 {
                     let t = r.texts[0]
-                    if last.1.count <= 6 && t.count <= 12 && !isNoiseLine(t) && !isResultLabel(t) {
+                    if last.1.count <= 6 && t.count <= 12 && !isNoiseLine(t) && !isResultLabel(t) && !frags.contains(t) {
                         options[options.count - 1] = (last.0, last.1 + " " + t)
                         i += 1
                         continue
@@ -379,21 +421,36 @@ enum Matcher {
             }
         }
 
-        // 3) 题干：锚点之前最近的有效行（太短 <6 字则再拼一行）
+        // 3) 题干：锚点之前最近的有效行（像题干的优先；水印碎片/噪声跳过）
         var stemParts: [String] = []
+        var weakParts: [String] = []
         if firstOptRow > 0 {
             var i = firstOptRow - 1
-            while i >= 0 && stemParts.count < 3 {
+            var strong = false
+            while i >= 0 && stemParts.count + weakParts.count < 4 {
                 let r = infos[i]
-                if !r.isNoise && !r.isResult && !r.isJudge {
-                    let joined = r.texts.joined(separator: " ")
-                    if !joined.isEmpty {
+                let joined = r.texts.joined(separator: " ")
+                let isFrag = !joined.isEmpty && frags.contains(joined)
+                if r.isNoise || r.isResult || r.isJudge || r.isOption || isFrag {
+                    if strong { break }
+                    i -= 1
+                    continue
+                }
+                if !joined.isEmpty {
+                    if isStemLike(joined) {
                         stemParts.insert(joined, at: 0)
-                        if joined.count >= 6 { break }
+                        strong = true
+                    } else if !strong {
+                        weakParts.insert(joined, at: 0)
+                    } else if TextNormalizer.normalize(joined).count >= 4 {
+                        stemParts.insert(joined, at: 0)
+                    } else {
+                        break
                     }
                 }
                 i -= 1
             }
+            if stemParts.isEmpty { stemParts = weakParts }
         }
         // 4) 兜底：题干可能在选项下方（结果区之前取最长有效行）
         if stemParts.isEmpty && firstOptRow >= 0 {
