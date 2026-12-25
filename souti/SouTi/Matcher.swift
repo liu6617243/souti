@@ -94,6 +94,16 @@ enum Matcher {
         if t.range(of: "^\\d+\\.\\d+%?$", options: .regularExpression) != nil { return true }
         if t.range(of: "^\\d{1,2}$", options: .regularExpression) != nil { return true }
         if t.range(of: "^答案\\s*[:：]", options: .regularExpression) != nil { return true }
+        // 会议/题库类 App 的界面文字：标题栏、题号进度、信号图标、页码数字、关闭按钮
+        if t.range(of: "作答详情|答题详情|题目详情|试卷详情", options: .regularExpression) != nil { return true }
+        if t.range(of: "^[<>＜＞《》‹›«»、|]+.*详情", options: .regularExpression) != nil { return true }
+        if t.range(of: "^第?\\s*\\d+\\s*/\\s*\\d+\\s*题?$", options: .regularExpression) != nil { return true }
+        if t.range(of: "^[•·\\-\\s]*[lI|]+\\s*\\d?\\s*[lI|]*\\s*[lI|]?\\s*(4G|5G|LTE)?$", options: .regularExpression) != nil { return true }
+        if t.range(of: "^[•·\\-\\s]*[lI|]+\\s*[lI|]*\\s*(4G|5G|LTE)$", options: .regularExpression) != nil { return true }
+        if t.range(of: "^\\d+\\s*\\S{1,4}\\s*[（(]\\s*\\d+\\s*[）)]$", options: .regularExpression) != nil { return true }
+        if t.range(of: "^(展开|展开V|展升)", options: .regularExpression) != nil && t.count <= 6 { return true }
+        if ["X", "x", "×", "✕", "✖", "×", "✗"].contains(t) { return true }
+        if t.count <= 1 { return true }
         if t.range(of: "^(单选|多选|判断|填空|简答|不定项)题?\\s*[（(].*[）)]$", options: .regularExpression) != nil { return true }
         if t.range(of: "^[A-Ha-h]\\s*[.、．]\\s*[A-Ha-h]\\s*[.、．]", options: .regularExpression) != nil { return true }
         if t.contains("置信") { return true }
