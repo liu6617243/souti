@@ -32,7 +32,7 @@ struct SearchIntent: AppIntent {
     static var description = IntentDescription("对截图做 OCR 并在本地题库中匹配，用通知横幅显示答案")
     static var openAppWhenRun: Bool = false
 
-    @Parameter(title: "截图", inputConnectionBehavior: .connectToPreviousOutput)
+    @Parameter(title: "截图", supportedTypeIdentifiers: ["public.image"], inputConnectionBehavior: .connectToPreviousIntentResult)
     var image: IntentFile?
 
     @Parameter(title: "截图Base64（可选备用）")
