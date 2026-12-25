@@ -70,18 +70,77 @@ enum Matcher {
         return out.filter { !$0.1.isEmpty }
     }
 
+    private static let noiseWords: Set<String> = [
+        "5G", "4G", "LTE", "WI-FI", "WIFI",
+        "返回", "取消", "提交", "交卷", "下一题", "上一题", "确认", "关闭", "完成",
+        "答题卡", "单选题", "多选题", "判断题", "填空题", "简答题", "不定项选择题",
+        "单选", "多选", "判断", "不定项",
+        "收藏", "笔记", "已掌握", "未掌握", "易错题", "错题", "错题本", "看答案", "查看答案",
+        "解析", "纠错", "报错", "分享", "设置", "全部", "已做", "未做", "背题", "练习"
+    ]
+
     private static func isNoise(_ s: String) -> Bool {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return true }
         let up = t.uppercased()
         if t.range(of: "^\\d{1,2}[:：]\\d{2}([:：]\\d{2})?$", options: .regularExpression) != nil { return true }
         if t.range(of: "^\\d{1,3}%$", options: .regularExpression) != nil { return true }
         if t.range(of: "^\\d+\\s*/\\s*\\d+$", options: .regularExpression) != nil { return true }
         if t.range(of: "^第?\\s*\\d+\\s*题$", options: .regularExpression) != nil { return true }
         if t.range(of: "^\\d+(\\.\\d+)?\\s*分$", options: .regularExpression) != nil { return true }
-        let words: Set<String> = ["5G", "4G", "LTE", "WI-FI", "WIFI", "返回", "取消", "提交", "交卷", "下一题", "上一题", "确认", "关闭", "答题卡", "单选题", "多选题", "判断题", "填空题", "不定项选择题", "单选", "多选", "判断"]
-        if words.contains(up) { return true }
+        if noiseWords.contains(up) { return true }
         if t.contains("倒计时") || t.contains("剩余时间") { return true }
         return false
+    }
+
+    private static func isNoiseLine(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return true }
+        if isNoise(t) { return true }
+        let tokens = t.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        if tokens.count >= 2 && tokens.allSatisfy({ isNoise($0) }) { return true }
+        return false
+    }
+
+    private struct OCRRow {
+        var topEdge: CGFloat
+        var center: CGFloat
+        var lines: [OCRLine]
+    }
+
+    private static func groupRows(_ lines: [OCRLine]) -> [OCRRow] {
+        let sorted = lines.sorted { ($0.top + $0.height / 2) < ($1.top + $1.height / 2) }
+        var rows: [OCRRow] = []
+        for l in sorted {
+            let c = l.top + l.height / 2
+            if var last = rows.last {
+                let h = max(last.lines.map { $0.height }.max() ?? l.height, l.height)
+                if abs(c - last.center) <= h * 0.6 {
+                    last.lines.append(l)
+                    last.topEdge = min(last.topEdge, l.top)
+                    rows[rows.count - 1] = last
+                    continue
+                }
+            }
+            rows.append(OCRRow(topEdge: l.top, center: c, lines: [l]))
+        }
+        return rows
+    }
+
+    private static func loneOptionLetter(_ s: String) -> String? {
+        var core = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trims: Set<Character> = ["(", ")", "（", "）", "[", "]", "【", "】", ".", "、", "．", ":", "：", ",", "，", " "]
+        while let f = core.first, trims.contains(f) { core.removeFirst() }
+        while let l = core.last, trims.contains(l) { core.removeLast() }
+        if core.isEmpty { return nil }
+        let up = core.uppercased()
+        if up.count == 1, let ch = up.first, ch >= "A" && ch <= "H" { return String(ch) }
+        if core.count == 1, let sc = core.unicodeScalars.first {
+            let v = sc.value
+            if v >= 0x24B6 && v <= 0x24CF { return String(UnicodeScalar(UInt8(65 + Int(v - 0x24B6)))) }
+            if v >= 0x2460 && v <= 0x2467 { return String(UnicodeScalar(UInt8(65 + Int(v - 0x2460)))) }
+        }
+        return nil
     }
 
     private static func isJudgeWord(_ s: String) -> Bool {
@@ -91,16 +150,56 @@ enum Matcher {
 
     static func parse(lines: [OCRLine]) -> ParsedQuery {
         var q = ParsedQuery()
-        let sorted = lines.sorted { $0.top < $1.top }
+        let filtered = lines.filter { l in
+            let t = l.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.isEmpty { return false }
+            if l.top < 0.03 || l.top > 0.97 { return false }
+            return true
+        }
+        let rows = groupRows(filtered)
         var stemLines: [String] = []
         var stemClosed = false
         var options: [(String, String)] = []
-        for l in sorted {
-            if l.top < 0.045 || l.top > 0.96 { continue }
-            var t = l.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if t.isEmpty { continue }
-            if (l.top < 0.12 || l.top > 0.88) && isNoise(t) { continue }
-            let tokens = t.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        var pendingLetter: String?
+
+        for row in rows {
+            let rowLines = row.lines.sorted { $0.left < $1.left }
+            let texts = rowLines.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            if texts.isEmpty { continue }
+            if texts.allSatisfy({ isNoiseLine($0) }) { continue }
+
+            // 行首是独立的选项字母（如圆圈「A」与右侧文本分成两个 OCR 框）
+            if let first = rowLines.first, let letter = loneOptionLetter(first.text) {
+                let restText = rowLines.dropFirst()
+                    .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " ")
+                if restText.isEmpty {
+                    if pendingLetter == nil { pendingLetter = letter }
+                    continue
+                }
+                if !isNoiseLine(restText) {
+                    options.append((letter, restText))
+                    stemClosed = true
+                    pendingLetter = nil
+                    continue
+                }
+            }
+
+            let rowText = texts.joined(separator: " ")
+
+            // 上一行只有选项字母，本行作为它的选项文本
+            if let pl = pendingLetter {
+                if loneOptionLetter(rowText) == nil && !isNoiseLine(rowText) {
+                    options.append((pl, rowText))
+                    stemClosed = true
+                    pendingLetter = nil
+                    continue
+                }
+                pendingLetter = nil
+            }
+
+            let tokens = rowText.split(whereSeparator: { $0.isWhitespace }).map(String.init)
             if tokens.count >= 2 && tokens.allSatisfy({ isJudgeWord($0) }) {
                 options = tokens.enumerated().map {
                     (String(UnicodeScalar(UInt8(65 + min($0.offset, 7)))), $0.element)
@@ -108,20 +207,22 @@ enum Matcher {
                 stemClosed = true
                 continue
             }
-            let parts = splitOptionLine(t)
+
+            let parts = splitOptionLine(rowText)
             if !parts.isEmpty {
                 options.append(contentsOf: parts)
                 stemClosed = true
             } else if !stemClosed {
+                var t = rowText
                 if stemLines.isEmpty {
                     let ns = t as NSString
                     let r = numberPrefix.firstMatch(in: t, range: NSRange(location: 0, length: ns.length))
                     if let r = r { t = ns.substring(from: r.range.length) }
                 }
-                if !t.isEmpty { stemLines.append(t) }
+                if !t.isEmpty && !isNoiseLine(t) { stemLines.append(t) }
             } else if !options.isEmpty {
                 let last = options[options.count - 1]
-                options[options.count - 1] = (last.0, last.1 + t)
+                options[options.count - 1] = (last.0, last.1 + rowText)
             }
         }
         if options.isEmpty {

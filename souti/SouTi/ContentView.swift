@@ -10,7 +10,6 @@ struct ContentView: View {
     @State private var notifStatus = "未请求"
     @State private var showImporter = false
     @State private var threshold: Double = AppSettings.threshold
-    @State private var showResultPanel: Bool = AppSettings.showResultPanel
     @State private var serverOn = false
     @State private var serverPort: UInt16 = 0
     @State private var toast = ""
@@ -83,10 +82,6 @@ struct ContentView: View {
                         Text(String(format: "相似度阈值：%.2f", threshold))
                         Slider(value: $threshold, in: 0.30...0.80, step: 0.05)
                     }
-                    Toggle("显示答案结果面板", isOn: $showResultPanel)
-                    Text("开：执行后弹出答案面板（含「完成」按钮）。关：只在顶部弹通知横幅，当前页面完全不动。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
                 }
                 Section("使用方式") {
                     Text("1. 导入题库：点「选择文件导入」选手机「文件」里的题库.xlsx；或在电脑/手机浏览器打开本页显示的局域网地址，上传文件并全量替换。\n2. 快捷指令新建：添加「截屏」→ 添加「OCR 搜题」（本 App）→ 把截屏输出填入「截图」参数。\n3. 设置 → 辅助功能 → 触控 → 轻点背面 → 轻点两下 → 选该快捷指令。\n4. 答题时轻点背面两下，顶部横幅显示答案，当前页面不动。")
@@ -105,7 +100,6 @@ struct ContentView: View {
                 Task { await refreshNotif() }
             }
             .onChange(of: threshold) { v in AppSettings.threshold = v }
-            .onChange(of: showResultPanel) { v in AppSettings.showResultPanel = v }
             .onChange(of: scenePhase) { phase in
                 if phase == .active {
                     refreshBank()

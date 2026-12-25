@@ -5,6 +5,8 @@ import UIKit
 struct OCRLine {
     let text: String
     let top: CGFloat
+    let left: CGFloat
+    let width: CGFloat
     let height: CGFloat
     let confidence: Float
 }
@@ -39,7 +41,7 @@ enum OCRService {
                     if cand.confidence < 0.25 { continue }
                     let box = o.boundingBox
                     let top = 1.0 - box.maxY
-                    lines.append(OCRLine(text: cand.string, top: top, height: box.height, confidence: cand.confidence))
+                    lines.append(OCRLine(text: cand.string, top: top, left: box.minX, width: box.width, height: box.height, confidence: cand.confidence))
                 }
                 cont.resume(returning: lines)
             }

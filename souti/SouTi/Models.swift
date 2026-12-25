@@ -71,14 +71,6 @@ enum AppSettings {
         get { (d.object(forKey: "threshold") as? Double) ?? 0.5 }
         set { d.set(newValue, forKey: "threshold") }
     }
-    /// 是否在「OCR 搜题」执行后显示结果面板；关闭时仅保留顶部通知横幅。
-    static var showResultPanel: Bool {
-        get {
-            if d.object(forKey: "showResultPanel") == nil { return false }
-            return d.bool(forKey: "showResultPanel")
-        }
-        set { d.set(newValue, forKey: "showResultPanel") }
-    }
 }
 
 enum QuestionNormalizer {
