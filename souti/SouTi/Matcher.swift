@@ -111,6 +111,16 @@ enum Matcher {
         return false
     }
 
+    /// 顶部通知横幅的文字：可能是「答案：B」「单选 · 置信 0.55」，也可能是横幅里那行选项「B. 50kg/m」
+    private static func isBannerLine(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return true }
+        if t.range(of: "^(答案|单选|多选|判断|填空)[\\s:：·]", options: .regularExpression) != nil { return true }
+        if t.contains("置信") { return true }
+        if t == "现在" || t == "刚刚" { return true }
+        return false
+    }
+
     private static func isResultLabel(_ s: String) -> Bool {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         for k in ["正确选择", "你的选择", "正确答案", "参考答案", "我的答案", "答对", "答错"] where t.contains(k) {
@@ -253,6 +263,8 @@ enum Matcher {
             if t.isEmpty { continue }
             if l.top < 0.03 || l.top > 0.97 { continue }
             if isWatermarkPattern(t) { continue }
+            // 顶部通知横幅（答案：X / B.50kg/m / 单选 · 置信 0.55）整段丢弃，防止混进题干或选项
+            if l.top < 0.16 && isBannerLine(t) { continue }
             filtered.append(l)
         }
 
@@ -382,7 +394,7 @@ enum Matcher {
                     let r = numberPrefix.firstMatch(in: t, range: NSRange(location: 0, length: ns.length))
                     if let r = r { t = ns.substring(from: r.range.length) }
                 }
-                if !t.isEmpty && !isNoiseLine(t) { stemLines.append(t) }
+                if !t.isEmpty && !isNoiseLine(t) && !isBannerLine(t) { stemLines.append(t) }
             } else if !options.isEmpty {
                 // 选项行之后的这一行：可能是上一选项的续行，也可能是「带括号的新题干」。
                 // 括号前的文字在上一行/题干里出现过 → 续行；没出现过 → 新题干。

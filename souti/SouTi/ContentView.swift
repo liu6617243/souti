@@ -14,6 +14,8 @@ struct ContentView: View {
     @State private var serverPort: UInt16 = 0
     @State private var toast = ""
     @State private var exportItem: ExportItem?
+    @State private var showLastRun = false
+    @State private var lastRunText = ""
 
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
@@ -83,6 +85,16 @@ struct ContentView: View {
                         Slider(value: $threshold, in: 0.30...0.80, step: 0.05)
                     }
                 }
+                Section("上次识别") {
+                    Button("查看上次识别的文字") {
+                        lastRunText = LastRun.text.isEmpty ? "暂无记录" : LastRun.text
+                        showLastRun = true
+                    }
+                    Button("复制上次识别结果") {
+                        UIPasteboard.general.string = LastRun.text.isEmpty ? "" : LastRun.text
+                        toast = LastRun.text.isEmpty ? "暂无记录" : "已复制，可粘贴到聊天里发我"
+                    }
+                }
                 Section("使用方式") {
                     Text("1. 导入题库：点「选择文件导入」选手机「文件」里的题库.xlsx；或在电脑/手机浏览器打开本页显示的局域网地址，上传文件并全量替换。\n2. 快捷指令新建：添加「截屏」→ 添加「OCR 搜题」（本 App）→ 把截屏输出填入「截图」参数。\n3. 设置 → 辅助功能 → 触控 → 轻点背面 → 轻点两下 → 选该快捷指令。\n4. 答题时轻点背面两下，顶部横幅显示答案，当前页面不动。")
                         .font(.footnote)
@@ -119,6 +131,23 @@ struct ContentView: View {
             }
             .sheet(item: $exportItem) { item in
                 ActivityView(activityItems: [item.url])
+            }
+            .sheet(isPresented: $showLastRun) {
+                NavigationStack {
+                    ScrollView {
+                        Text(lastRunText)
+                            .font(.system(.footnote, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding()
+                            .textSelection(.enabled)
+                    }
+                    .navigationTitle("上次识别")
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("关闭") { showLastRun = false }
+                        }
+                    }
+                }
             }
         }
     }

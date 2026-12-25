@@ -60,10 +60,13 @@ struct SearchIntent: AppIntent {
         }
         let threshold = AppSettings.threshold
         let outcome = index.search(query, threshold: threshold)
+        let ocrTexts = lines.map { $0.text }
         if let top = outcome.results.first {
+            LastRun.save(ocrLines: ocrTexts, stem: query.stemRaw, options: query.options, best: Matcher.format(top), score: outcome.bestScore)
             await Notifier.post(title: Matcher.notificationTitle(top), body: Matcher.notificationBody(top))
             return .result()
         }
+        LastRun.save(ocrLines: ocrTexts, stem: query.stemRaw, options: query.options, best: "未匹配到题目", score: outcome.bestScore)
         await Notifier.post(title: "未匹配到题目", body: "最高分 \(String(format: "%.2f", outcome.bestScore))")
         return .result()
     }
