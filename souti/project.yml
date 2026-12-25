@@ -2,7 +2,7 @@ name: SouTi
 options:
   bundleIdPrefix: com.souti
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "17.0"
   createIntermediateGroups: true
 
 settings:
@@ -19,8 +19,8 @@ targets:
       path: SouTi-Info.plist
       properties:
         CFBundleDisplayName: 搜题
-        CFBundleShortVersionString: "1.1"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "1.2"
+        CFBundleVersion: "3"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
