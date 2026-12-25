@@ -35,7 +35,7 @@ struct SearchIntent: AppIntent {
     @Parameter(title: "截图", inputConnectionBehavior: .connectToPreviousIntentResult)
     var imageBase64: String?
 
-    func perform() async throws -> some IntentResult & ProvidesDialog {
+    func perform() async throws -> some IntentResult {
         var decoded: UIImage?
         if let raw = imageBase64?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
             var s = raw
@@ -46,27 +46,25 @@ struct SearchIntent: AppIntent {
         }
         guard let ui = decoded else {
             await Notifier.post(title: "截图无法解析", body: "请把「截屏」输出经「Base64 编码」接入本动作的「截图」参数")
-            return .result(dialog: "截图无法解析")
+            return .result()
         }
         let lines = (try? await OCRService.recognize(image: ui)) ?? []
         let query = Matcher.parse(lines: lines)
         if query.stemNorm.isEmpty && query.optionNorms.isEmpty {
             await Notifier.post(title: "未识别到题目", body: "截图里没有可用文字")
-            return .result(dialog: "未识别到题目")
+            return .result()
         }
         guard let index = BankStore.shared.index, !index.questions.isEmpty else {
             await Notifier.post(title: "题库为空", body: "请先打开「搜题」导入题库")
-            return .result(dialog: "题库为空")
+            return .result()
         }
         let threshold = AppSettings.threshold
         let outcome = index.search(query, threshold: threshold)
         if let top = outcome.results.first {
-            let text = Matcher.format(top)
             await Notifier.post(title: Matcher.notificationTitle(top), body: Matcher.notificationBody(top))
-            return .result(dialog: "\(text)")
+            return .result()
         }
-        let msg = "未匹配到题目（最高分 \(String(format: "%.2f", outcome.bestScore))，阈值 \(String(format: "%.2f", threshold))）"
         await Notifier.post(title: "未匹配到题目", body: "最高分 \(String(format: "%.2f", outcome.bestScore))")
-        return .result(dialog: "\(msg)")
+        return .result()
     }
 }
